@@ -18,6 +18,14 @@ enum BleConnectionState { disconnected, scanning, connecting, connected }
 /// Owns BLE scanning, connecting, and IMU-notification streaming for a
 /// single Nano 33 BLE gait-monitor device.
 class BleManager {
+  /// Unit ID this manager is bound to (e.g. "NG001"), or null for a
+  /// generic manager. The unit advertises as `NeuroGait-<ID>`.
+  final String? unitId;
+
+  BleManager({this.unitId});
+
+  static String advertisedName(String unitId) => 'NeuroGait-$unitId';
+
   final _connectionStateController =
       StreamController<BleConnectionState>.broadcast();
   final _imuSampleController = StreamController<ImuSample>.broadcast();
@@ -40,6 +48,36 @@ class BleManager {
       withServices: [GaitBleUuids.imuService],
       timeout: timeout,
     );
+  }
+
+  /// Scans for the unit named `NeuroGait-<unitId>` and connects to it.
+  /// Throws [TimeoutException] if it is not found in [timeout].
+  Future<void> connectToUnit(
+      {Duration timeout = const Duration(seconds: 15)}) async {
+    final id = unitId;
+    if (id == null) throw StateError('BleManager has no unitId');
+    final name = advertisedName(id);
+    _connectionStateController.add(BleConnectionState.scanning);
+    try {
+      await FlutterBluePlus.startScan(withNames: [name], timeout: timeout);
+      final results = await FlutterBluePlus.scanResults
+          .map((list) => list
+              .where((r) =>
+                  r.advertisementData.advName == name ||
+                  r.device.platformName == name)
+              .toList())
+          .firstWhere((list) => list.isNotEmpty)
+          .timeout(timeout);
+      await connect(results.first.device);
+    } on TimeoutException {
+      await FlutterBluePlus.stopScan();
+      _connectionStateController.add(BleConnectionState.disconnected);
+      throw TimeoutException('$name not found nearby');
+    } catch (e) {
+      _device = null;
+      _connectionStateController.add(BleConnectionState.disconnected);
+      rethrow;
+    }
   }
 
   Future<void> stopScan() async {

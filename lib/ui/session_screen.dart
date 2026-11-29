@@ -1,16 +1,19 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:vibration/vibration.dart';
 
-import '../ble/ble_manager.dart';
 import '../ble/packet_parser.dart';
 import '../session/session_manager.dart';
 
 class SessionScreen extends StatefulWidget {
-  final BleManager bleManager;
+  final String unitId;
+  final SessionManager sessionManager;
 
-  const SessionScreen({super.key, required this.bleManager});
+  const SessionScreen(
+      {super.key, required this.unitId, required this.sessionManager});
 
   @override
   State<SessionScreen> createState() => _SessionScreenState();
@@ -28,17 +31,19 @@ class _SessionScreenState extends State<SessionScreen> {
   bool _hasVibrator = false;
   bool _showMotionAlert = false;
   String? _lastSavedPath;
+  final List<StreamSubscription<dynamic>> _subs = [];
 
   @override
   void initState() {
     super.initState();
-    _sessionManager = SessionManager(widget.bleManager)..listenForLiveData();
+    _sessionManager = widget.sessionManager..listenForLiveData();
+    _isRecording = _sessionManager.isRecording;
 
     Vibration.hasVibrator().then((has) {
       _hasVibrator = has == true;
     });
 
-    _sessionManager.latestSample.listen((sample) {
+    _subs.add(_sessionManager.latestSample.listen((sample) {
       if (!mounted) return;
       setState(() {
         _lastSample = sample;
@@ -47,16 +52,16 @@ class _SessionScreenState extends State<SessionScreen> {
           _chartBuffer.removeAt(0);
         }
       });
-    });
-    _sessionManager.sampleCount.listen((count) {
+    }));
+    _subs.add(_sessionManager.sampleCount.listen((count) {
       if (!mounted) return;
       setState(() => _sampleCount = count);
-    });
-    _sessionManager.state.listen((state) {
+    }));
+    _subs.add(_sessionManager.state.listen((state) {
       if (!mounted) return;
       setState(() => _isRecording = state == SessionState.recording);
-    });
-    _sessionManager.motionAlerts.listen((sample) {
+    }));
+    _subs.add(_sessionManager.motionAlerts.listen((sample) {
       if (_hasVibrator) {
         Vibration.vibrate(duration: 400);
       }
@@ -65,7 +70,7 @@ class _SessionScreenState extends State<SessionScreen> {
       Future.delayed(const Duration(seconds: 2), () {
         if (mounted) setState(() => _showMotionAlert = false);
       });
-    });
+    }));
   }
 
   Future<void> _toggleRecording() async {
@@ -80,7 +85,9 @@ class _SessionScreenState extends State<SessionScreen> {
 
   @override
   void dispose() {
-    _sessionManager.dispose();
+    for (final s in _subs) {
+      s.cancel();
+    }
     super.dispose();
   }
 
@@ -118,7 +125,7 @@ class _SessionScreenState extends State<SessionScreen> {
   Widget build(BuildContext context) {
     final sample = _lastSample;
     return Scaffold(
-      appBar: AppBar(title: const Text('Gait Session')),
+      appBar: AppBar(title: Text('Unit ${widget.unitId}')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(

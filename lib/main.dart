@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'ui/connect_screen.dart';
+import 'ui/devices_screen.dart';
 
 void main() {
   runApp(const GaitApp());
@@ -17,7 +17,7 @@ class GaitApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         useMaterial3: true,
       ),
-      home: const ConnectScreen(),
+      home: const DevicesScreen(),
     );
   }
 }

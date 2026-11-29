@@ -4,6 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Camera is used to scan the QR code on each NeuroGait IMU unit.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>NeuroGait uses Bluetooth to connect to your Nano 33 BLE gait-monitor device.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

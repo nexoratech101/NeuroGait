@@ -12,7 +12,10 @@ enum SessionState { idle, recording }
 class SessionManager {
   final BleManager bleManager;
 
-  SessionManager(this.bleManager);
+  /// Unit ID used to prefix this unit's CSV file name (e.g. "NG001").
+  final String unitId;
+
+  SessionManager(this.bleManager, {this.unitId = 'unit'});
 
   /// Accel magnitude (g) above or below 1g (resting) by this much counts
   /// as unusual motion — e.g. a stumble, fall, or sudden impact.
@@ -93,7 +96,7 @@ class SessionManager {
 
   String _defaultSessionName(DateTime start) {
     String pad(int n, [int width = 2]) => n.toString().padLeft(width, '0');
-    return 'session_${start.year}${pad(start.month)}${pad(start.day)}_'
+    return '${unitId}_session_${start.year}${pad(start.month)}${pad(start.day)}_'
         '${pad(start.hour)}${pad(start.minute)}${pad(start.second)}';
   }
 
