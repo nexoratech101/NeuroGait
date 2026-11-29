@@ -20,7 +20,7 @@ jobs:
 
       - run: flutter pub get
 
-      - run: flutter build apk --debug
+      - run: flutter build apk --debug 2>&1 | tee build.log
 
       - name: Publish APK as a release
         run: |
@@ -28,5 +28,12 @@ jobs:
             build/app/outputs/flutter-apk/app-debug.apk \
             --title "gait_app debug build ${{ github.run_number }}" \
             --notes "Automated debug APK from commit ${{ github.sha }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish build log on failure
+        if: failure()
+        run: |
+          gh release create "buildlog-${{ github.run_number }}" build.log             --title "build log ${{ github.run_number }}" --notes "Failed build log"
         env:
           GH_TOKEN: ${{ github.token }}
