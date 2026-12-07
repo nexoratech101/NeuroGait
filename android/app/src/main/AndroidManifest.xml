@@ -10,7 +10,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
-        android:label="gait_app"
+        android:label="Trillium Bionics"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

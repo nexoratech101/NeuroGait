@@ -1,0 +1,91 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+
+/// Main screen layout: actions on top, every connected unit's plot in the
+/// middle, and the unit cards in a row along the bottom.
+class UnitDashboard extends StatelessWidget {
+  static const double _minPlotHeight = 110;
+  static const int _cardsPerRow = 3;
+
+  final Widget toolbar;
+  final List<Widget> plots;
+  final List<Widget> cards;
+
+  const UnitDashboard({
+    super.key,
+    required this.toolbar,
+    required this.plots,
+    required this.cards,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // SafeArea keeps the cards clear of the phone's navigation bar.
+    return SafeArea(
+      top: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: toolbar,
+          ),
+          Expanded(child: _plotArea()),
+          _cardRow(),
+        ],
+      ),
+    );
+  }
+
+  Widget _plotArea() {
+    if (plots.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('Connect a unit to see its plot.',
+              textAlign: TextAlign.center),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Share the height equally; scroll only if the plots would get
+        // too small to read. A Column (not a lazy list) keeps every
+        // plot's history while off screen.
+        final height = max(box.maxHeight / plots.length, _minPlotHeight);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final plot in plots)
+                SizedBox(key: plot.key, height: height, child: plot),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _cardRow() {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = (box.maxWidth - 10) / _cardsPerRow;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(5, 4, 5, 8),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final card in cards)
+                  SizedBox(key: card.key, width: width, child: card),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

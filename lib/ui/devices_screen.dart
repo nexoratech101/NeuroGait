@@ -7,11 +7,16 @@ import 'package:share_plus/share_plus.dart';
 import '../ble/ble_manager.dart';
 import '../devices/device_store.dart';
 import '../devices/unit_controller.dart';
+import 'brand.dart';
 import 'scan_screen.dart';
 import 'session_screen.dart';
+import 'unit_card.dart';
+import 'unit_dashboard.dart';
+import 'unit_plot.dart';
 
-/// Lists the IMU units assigned to this phone. Units are added by scanning
-/// the QR code on each device; each connects over BLE as
+/// Dashboard for the IMU units assigned to this phone: a live plot for every
+/// connected unit, with the unit cards along the bottom. Units are added by
+/// scanning the QR code on each device; each connects over BLE as
 /// `NeuroGait-<ID>` and records its own CSV file.
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
@@ -128,7 +133,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
       await unit.ble.connectToUnit();
       unit.session.listenForLiveData();
     } catch (e) {
-      if (mounted) setState(() => _errors[id] = 'Connect failed: $e');
+      if (mounted) setState(() => _errors[id] = 'Connect failed');
+      _snack('$id: connect failed: $e');
     }
   }
 
@@ -203,127 +209,116 @@ class _DevicesScreenState extends State<DevicesScreen> {
     super.dispose();
   }
 
-  String _label(BleConnectionState s) => switch (s) {
-        BleConnectionState.disconnected => 'Disconnected',
-        BleConnectionState.scanning => 'Searching...',
-        BleConnectionState.connecting => 'Connecting...',
-        BleConnectionState.connected => 'Connected',
-        BleConnectionState.reconnecting => 'Link lost, reconnecting...',
-      };
-
-  Widget _unitCard(String id) {
-    final unit = _units[id]!;
-    final state = _states[id] ?? BleConnectionState.disconnected;
-    final connected = state == BleConnectionState.connected;
-    final busy = state == BleConnectionState.scanning ||
-        state == BleConnectionState.connecting;
-    final recording = unit.session.isRecording;
-    final linked = connected || state == BleConnectionState.reconnecting;
-    final status = recording
-        ? '${_label(state)} - recording, ${unit.session.recordedSamples} samples'
-        : _label(state);
-    final error = _errors[id];
-    final saved = _savedFiles[id];
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.sensors,
-                    color: connected ? Colors.teal : Colors.grey),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(id, style: Theme.of(context).textTheme.titleMedium),
-                      Text(status,
-                          style: Theme.of(context).textTheme.bodySmall),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Remove',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _removeUnit(id),
-                ),
-              ],
-            ),
-            if (_stalled.contains(id))
-              const Text('No data arriving from this unit.',
-                  style: TextStyle(color: Colors.red)),
-            if (error != null)
-              Text(error, style: const TextStyle(color: Colors.red)),
-            if (saved != null)
-              Text('Saved: ${saved.split(RegExp(r'[\\/]')).last}',
-                  style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                if (!linked)
-                  FilledButton.icon(
-                    onPressed: busy ? null : () => _connect(id),
-                    icon: const Icon(Icons.bluetooth_searching),
-                    label: Text(busy ? 'Working...' : 'Connect'),
-                  ),
-                if (linked || recording)
-                  FilledButton.icon(
-                    onPressed: recording
-                        ? () => _stopRecording(id)
-                        : connected
-                            ? () => _startRecording(id)
-                            : null,
-                    style: recording
-                        ? FilledButton.styleFrom(backgroundColor: Colors.red)
-                        : null,
-                    icon: Icon(
-                        recording ? Icons.stop : Icons.fiber_manual_record),
-                    label: Text(recording ? 'Stop' : 'Record'),
-                  ),
-                if (linked) ...[
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => SessionScreen(
-                            unitId: id, sessionManager: unit.session),
-                      ),
-                    ),
-                    icon: const Icon(Icons.show_chart),
-                    label: const Text('Live'),
-                  ),
-                  TextButton(
-                    onPressed: () => _disconnect(id),
-                    child: const Text('Disconnect'),
-                  ),
-                ],
-              ],
-            ),
-          ],
-        ),
+  Future<void> _openDetail(String id) async {
+    final unit = _units[id];
+    if (unit == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            SessionScreen(unitId: id, sessionManager: unit.session),
       ),
+    );
+    // Recording may have been started or stopped on that screen.
+    if (mounted) setState(() {});
+  }
+
+  bool _showsPlot(String id) {
+    final state = _states[id];
+    return state == BleConnectionState.connected ||
+        state == BleConnectionState.reconnecting ||
+        (_units[id]?.session.isRecording ?? false);
+  }
+
+  Widget _toolbar() {
+    final anyConnected =
+        _states.values.any((s) => s == BleConnectionState.connected);
+    final anyRecording = _units.values.any((u) => u.session.isRecording);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: _connectAll,
+          icon: const Icon(Icons.bluetooth),
+          label: const Text('Connect all'),
+        ),
+        if (anyRecording)
+          FilledButton.icon(
+            onPressed: _stopAll,
+            style: FilledButton.styleFrom(backgroundColor: Brand.alert),
+            icon: const Icon(Icons.stop),
+            label: const Text('Stop all'),
+          )
+        else
+          FilledButton.icon(
+            onPressed: anyConnected ? _startAll : null,
+            icon: const Icon(Icons.fiber_manual_record),
+            label: const Text('Record all'),
+          ),
+        if (_savedFiles.isNotEmpty && !anyRecording)
+          OutlinedButton.icon(
+            onPressed: _shareAll,
+            icon: const Icon(Icons.share),
+            label: const Text('Share CSVs'),
+          ),
+      ],
+    );
+  }
+
+  Widget _dashboard() {
+    final ids = _units.keys.toList();
+    Color colorOf(String id) =>
+        Brand.unitColors[ids.indexOf(id) % Brand.unitColors.length];
+
+    return UnitDashboard(
+      toolbar: _toolbar(),
+      plots: [
+        for (final id in ids.where(_showsPlot))
+          UnitPlot(
+            key: ValueKey('plot-$id'),
+            unitId: id,
+            color: colorOf(id),
+            samples: _units[id]!.session.latestSample,
+            onTap: () => _openDetail(id),
+          ),
+      ],
+      cards: [
+        for (final id in ids)
+          UnitCard(
+            key: ValueKey('card-$id'),
+            unitId: id,
+            color: colorOf(id),
+            state: _states[id] ?? BleConnectionState.disconnected,
+            recording: _units[id]!.session.isRecording,
+            samples: _units[id]!.session.recordedSamples,
+            problem: _stalled.contains(id) ? 'No data' : _errors[id],
+            saved: _savedFiles.containsKey(id),
+            onConnect: () => _connect(id),
+            onDisconnect: () => _disconnect(id),
+            onRecord: () => _startRecording(id),
+            onStop: () => _stopRecording(id),
+            onRemove: () => _removeUnit(id),
+          ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final ids = _units.keys.toList();
-    final anyConnected =
-        _states.values.any((s) => s == BleConnectionState.connected);
-    final anyRecording = _units.values.any((u) => u.session.isRecording);
     return Scaffold(
-      appBar: AppBar(title: const Text('NeuroGait units')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addUnit,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('Add unit'),
+      appBar: AppBar(
+        title: const BrandTitle(),
+        actions: [
+          TextButton.icon(
+            onPressed: _addUnit,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Add unit'),
+          ),
+        ],
       ),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
-          : ids.isEmpty
+          : _units.isEmpty
               ? const Center(
                   child: Padding(
                     padding: EdgeInsets.all(24),
@@ -333,41 +328,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     ),
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _connectAll,
-                          icon: const Icon(Icons.bluetooth),
-                          label: const Text('Connect all'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed:
-                              anyConnected && !anyRecording ? _startAll : null,
-                          icon: const Icon(Icons.fiber_manual_record),
-                          label: const Text('Record all'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: anyRecording ? _stopAll : null,
-                          icon: const Icon(Icons.stop),
-                          label: const Text('Stop all'),
-                        ),
-                        if (_savedFiles.isNotEmpty)
-                          OutlinedButton.icon(
-                            onPressed: _shareAll,
-                            icon: const Icon(Icons.share),
-                            label: const Text('Share CSVs'),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    for (final id in ids) _unitCard(id),
-                  ],
-                ),
+              : _dashboard(),
     );
   }
 }

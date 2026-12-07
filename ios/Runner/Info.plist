@@ -5,7 +5,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Camera is used to scan the QR code on each NeuroGait IMU unit.</string>
+	<string>Camera is used to scan the QR code on each Trillium Bionics sensor unit.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>NeuroGait uses Bluetooth to connect to your Nano 33 BLE gait-monitor device.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Gait App</string>
+	<string>Trillium Bionics</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

@@ -25,7 +25,7 @@ class _ScanScreenState extends State<ScanScreen> {
       if (raw == null) continue;
       final id = DeviceStore.parseQr(raw);
       if (id == null) {
-        setState(() => _message = 'Not a NeuroGait unit code.');
+        setState(() => _message = 'Not a sensor unit code.');
         continue;
       }
       _done = true;
@@ -71,7 +71,7 @@ class _ScanScreenState extends State<ScanScreen> {
               ),
               child: Text(
                 _message ??
-                    'Point the camera at the code on the IMU unit (e.g. NG001).',
+                    'Point the camera at the code on the sensor unit (e.g. 1001).',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white),
               ),

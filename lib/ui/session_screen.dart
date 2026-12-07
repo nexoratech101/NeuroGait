@@ -7,6 +7,7 @@ import 'package:vibration/vibration.dart';
 
 import '../ble/packet_parser.dart';
 import '../session/session_manager.dart';
+import 'brand.dart';
 
 class SessionScreen extends StatefulWidget {
   final String unitId;
@@ -113,7 +114,7 @@ class _SessionScreenState extends State<SessionScreen> {
           LineChartBarData(
             spots: spots,
             isCurved: false,
-            color: Colors.teal,
+            color: Brand.teal,
             barWidth: 2,
             dotData: const FlDotData(show: false),
           ),

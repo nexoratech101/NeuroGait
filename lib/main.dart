@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ui/brand.dart';
 import 'ui/devices_screen.dart';
 
 void main() {
@@ -12,11 +13,8 @@ class GaitApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NeuroGait',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      title: Brand.name,
+      theme: Brand.theme(),
       home: const DevicesScreen(),
     );
   }
