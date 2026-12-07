@@ -27,11 +27,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
   final Map<String, StreamSubscription<BleConnectionState>> _subs = {};
   final Map<String, String> _errors = {};
   final Map<String, String> _savedFiles = {};
+  final Map<String, int> _lastCounts = {};
+  final Set<String> _stalled = {};
+  Timer? _ticker;
   bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _store.load().then((ids) {
       for (final id in ids) {
         _register(id);
@@ -48,6 +52,28 @@ class _DevicesScreenState extends State<DevicesScreen> {
     _subs[id] = unit.ble.connectionState.listen((s) {
       if (mounted) setState(() => _states[id] = s);
     });
+  }
+
+  /// Refreshes sample counts and flags recordings that receive no data.
+  void _tick() {
+    var changed = false;
+    for (final entry in _units.entries) {
+      final session = entry.value.session;
+      if (!session.isRecording) {
+        changed = _stalled.remove(entry.key) || changed;
+        _lastCounts.remove(entry.key);
+        continue;
+      }
+      final count = session.recordedSamples;
+      if (_lastCounts[entry.key] == count) {
+        _stalled.add(entry.key);
+      } else {
+        _stalled.remove(entry.key);
+      }
+      _lastCounts[entry.key] = count;
+      changed = true;
+    }
+    if (changed && mounted) setState(() {});
   }
 
   Future<void> _persist() => _store.save(_units.keys.toList());
@@ -109,7 +135,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
   /// Connects units one at a time; BLE scanning is a shared resource.
   Future<void> _connectAll() async {
     for (final id in _units.keys.toList()) {
-      if (_states[id] == BleConnectionState.connected) continue;
+      final state = _states[id];
+      if (state == BleConnectionState.connected ||
+          state == BleConnectionState.reconnecting) {
+        continue;
+      }
       await _connect(id);
     }
   }
@@ -125,6 +155,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final unit = _units[id];
     if (unit == null || unit.session.isRecording) return;
     setState(() => _savedFiles.remove(id));
+    _lastCounts.remove(id);
     await unit.session.startSession();
     if (mounted) setState(() {});
   }
@@ -162,6 +193,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   @override
   void dispose() {
+    _ticker?.cancel();
     for (final s in _subs.values) {
       s.cancel();
     }
@@ -176,6 +208,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         BleConnectionState.scanning => 'Searching...',
         BleConnectionState.connecting => 'Connecting...',
         BleConnectionState.connected => 'Connected',
+        BleConnectionState.reconnecting => 'Link lost, reconnecting...',
       };
 
   Widget _unitCard(String id) {
@@ -185,6 +218,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final busy = state == BleConnectionState.scanning ||
         state == BleConnectionState.connecting;
     final recording = unit.session.isRecording;
+    final linked = connected || state == BleConnectionState.reconnecting;
+    final status = recording
+        ? '${_label(state)} - recording, ${unit.session.recordedSamples} samples'
+        : _label(state);
     final error = _errors[id];
     final saved = _savedFiles[id];
     return Card(
@@ -203,7 +240,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(id, style: Theme.of(context).textTheme.titleMedium),
-                      Text(recording ? 'Recording' : _label(state),
+                      Text(status,
                           style: Theme.of(context).textTheme.bodySmall),
                     ],
                   ),
@@ -215,6 +252,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 ),
               ],
             ),
+            if (_stalled.contains(id))
+              const Text('No data arriving from this unit.',
+                  style: TextStyle(color: Colors.red)),
             if (error != null)
               Text(error, style: const TextStyle(color: Colors.red)),
             if (saved != null)
@@ -224,17 +264,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
             Wrap(
               spacing: 8,
               children: [
-                if (!connected)
+                if (!linked)
                   FilledButton.icon(
                     onPressed: busy ? null : () => _connect(id),
                     icon: const Icon(Icons.bluetooth_searching),
                     label: Text(busy ? 'Working...' : 'Connect'),
                   ),
-                if (connected) ...[
+                if (linked || recording)
                   FilledButton.icon(
                     onPressed: recording
                         ? () => _stopRecording(id)
-                        : () => _startRecording(id),
+                        : connected
+                            ? () => _startRecording(id)
+                            : null,
                     style: recording
                         ? FilledButton.styleFrom(backgroundColor: Colors.red)
                         : null,
@@ -242,6 +284,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                         recording ? Icons.stop : Icons.fiber_manual_record),
                     label: Text(recording ? 'Stop' : 'Record'),
                   ),
+                if (linked) ...[
                   OutlinedButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(

@@ -38,6 +38,7 @@ class _SessionScreenState extends State<SessionScreen> {
     super.initState();
     _sessionManager = widget.sessionManager..listenForLiveData();
     _isRecording = _sessionManager.isRecording;
+    _sampleCount = _sessionManager.recordedSamples;
 
     Vibration.hasVibrator().then((has) {
       _hasVibrator = has == true;

@@ -47,6 +47,9 @@ class SessionManager {
 
   bool get isRecording => _csvWriter != null;
 
+  /// Samples written to the current (or last) recording.
+  int get recordedSamples => _sampleCount;
+
   /// Always emits live IMU samples for on-screen display, regardless of
   /// whether a recording session is active.
   void listenForLiveData() {

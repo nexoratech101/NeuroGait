@@ -13,7 +13,13 @@ class GaitBleUuids {
       Guid('19b10001-e8f2-537e-4f6c-d104768a1214');
 }
 
-enum BleConnectionState { disconnected, scanning, connecting, connected }
+enum BleConnectionState {
+  disconnected,
+  scanning,
+  connecting,
+  connected,
+  reconnecting,
+}
 
 /// Owns BLE scanning, connecting, and IMU-notification streaming for a
 /// single Nano 33 BLE gait-monitor device.
@@ -50,14 +56,37 @@ class BleManager {
     );
   }
 
+  /// BLE scanning is shared by every unit, so connects run one at a time;
+  /// a second scan would otherwise cancel the first.
+  static Future<void> _scanQueue = Future<void>.value();
+
+  /// Set while the user wants this unit linked; a dropped link is then
+  /// retried until [disconnect] is called.
+  bool _wantConnected = false;
+  bool _reconnecting = false;
+
+  void _setState(BleConnectionState state) {
+    if (!_connectionStateController.isClosed) {
+      _connectionStateController.add(state);
+    }
+  }
+
   /// Scans for the unit named `NeuroGait-<unitId>` and connects to it.
   /// Throws [TimeoutException] if it is not found in [timeout].
   Future<void> connectToUnit(
-      {Duration timeout = const Duration(seconds: 15)}) async {
+      {Duration timeout = const Duration(seconds: 15)}) {
+    _setState(BleConnectionState.scanning);
+    final run = _scanQueue.then((_) => _scanAndConnect(timeout));
+    _scanQueue = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _scanAndConnect(Duration timeout) async {
     final id = unitId;
     if (id == null) throw StateError('BleManager has no unitId');
     final name = advertisedName(id);
-    _connectionStateController.add(BleConnectionState.scanning);
+    _setState(BleConnectionState.scanning);
+    final BluetoothDevice device;
     try {
       await FlutterBluePlus.startScan(withNames: [name], timeout: timeout);
       final results = await FlutterBluePlus.scanResults
@@ -68,37 +97,45 @@ class BleManager {
               .toList())
           .firstWhere((list) => list.isNotEmpty)
           .timeout(timeout);
-      await connect(results.first.device);
+      device = results.first.device;
     } on TimeoutException {
       await FlutterBluePlus.stopScan();
-      _connectionStateController.add(BleConnectionState.disconnected);
+      _setState(BleConnectionState.disconnected);
       throw TimeoutException('$name not found nearby');
-    } catch (e) {
-      _device = null;
-      _connectionStateController.add(BleConnectionState.disconnected);
+    } catch (_) {
+      _setState(BleConnectionState.disconnected);
       rethrow;
     }
+    await connect(device);
   }
 
   Future<void> stopScan() async {
     await FlutterBluePlus.stopScan();
     if (_device == null) {
-      _connectionStateController.add(BleConnectionState.disconnected);
+      _setState(BleConnectionState.disconnected);
     }
   }
 
   Future<void> connect(BluetoothDevice device) async {
     await stopScan();
-    _connectionStateController.add(BleConnectionState.connecting);
     _device = device;
+    _wantConnected = true;
+    _reconnecting = false;
+    _setState(BleConnectionState.connecting);
+    try {
+      await _openLink(device);
+    } catch (_) {
+      // Release a half-open link, or the unit stops advertising and
+      // cannot be found again.
+      _wantConnected = false;
+      await _closeLink();
+      _setState(BleConnectionState.disconnected);
+      rethrow;
+    }
+  }
 
-    _deviceStateSubscription?.cancel();
-    _deviceStateSubscription = device.connectionState.listen((state) {
-      if (state == BluetoothConnectionState.disconnected) {
-        _connectionStateController.add(BleConnectionState.disconnected);
-      }
-    });
-
+  /// Connects, subscribes to IMU notifications and watches for link loss.
+  Future<void> _openLink(BluetoothDevice device) async {
     await device.connect(autoConnect: false);
     await device.requestMtu(247);
 
@@ -115,25 +152,68 @@ class BleManager {
         'IMU characteristic ${GaitBleUuids.imuCharacteristic} not found',
       ),
     );
-    await characteristic.setNotifyValue(true);
-    _notifySubscription?.cancel();
+    await _notifySubscription?.cancel();
     _notifySubscription = characteristic.onValueReceived.listen((bytes) {
       for (final sample in PacketParser.parse(bytes)) {
-        _imuSampleController.add(sample);
+        if (!_imuSampleController.isClosed) _imuSampleController.add(sample);
       }
     });
+    await characteristic.setNotifyValue(true);
+    if (!_wantConnected) throw StateError('Connection cancelled');
 
-    _connectionStateController.add(BleConnectionState.connected);
+    _reconnecting = false;
+    await _deviceStateSubscription?.cancel();
+    _deviceStateSubscription = device.connectionState.listen((state) {
+      if (state == BluetoothConnectionState.disconnected) {
+        _reconnect(device);
+      }
+    });
+    _setState(BleConnectionState.connected);
   }
 
-  Future<void> disconnect() async {
+  /// Retries a dropped link until it is back or the user disconnects. Any
+  /// recording stays open, so samples resume in the same CSV file.
+  Future<void> _reconnect(BluetoothDevice device) async {
+    if (_reconnecting || !_wantConnected) return;
+    _reconnecting = true;
+    while (_wantConnected && _reconnecting) {
+      _setState(BleConnectionState.reconnecting);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      // Stop if the user disconnected, or connected afresh, meanwhile.
+      if (!_wantConnected || !_reconnecting) break;
+      try {
+        await _openLink(device);
+        return;
+      } catch (_) {
+        try {
+          await device.disconnect();
+        } catch (_) {
+          // Already gone; try again on the next pass.
+        }
+      }
+    }
+    _reconnecting = false;
+  }
+
+  Future<void> _closeLink() async {
     await _notifySubscription?.cancel();
     _notifySubscription = null;
     await _deviceStateSubscription?.cancel();
     _deviceStateSubscription = null;
-    await _device?.disconnect();
+    final device = _device;
     _device = null;
-    _connectionStateController.add(BleConnectionState.disconnected);
+    try {
+      await device?.disconnect();
+    } catch (_) {
+      // Nothing left to release.
+    }
+  }
+
+  Future<void> disconnect() async {
+    _wantConnected = false;
+    _reconnecting = false;
+    await _closeLink();
+    _setState(BleConnectionState.disconnected);
   }
 
   Future<void> dispose() async {
