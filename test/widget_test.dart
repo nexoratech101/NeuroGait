@@ -179,6 +179,7 @@ void main() {
     final screen = <bool>[];
     final spots = <BodySpot?>[];
     var accept = true;
+    var slept = 0;
     Widget sheet({bool connected = true, bool supported = true}) => MaterialApp(
           home: Scaffold(
             body: UnitSettingsSheet(
@@ -193,6 +194,11 @@ void main() {
                 return accept;
               },
               onSpotChanged: spots.add,
+              canSleep: supported,
+              onSleep: () async {
+                slept++;
+                return false;
+              },
             ),
           ),
         );
@@ -218,10 +224,17 @@ void main() {
     await tester.pump();
     expect(spots, [BodySpot.hip, null]);
 
+    // A unit that does not respond stays awake and says so.
+    await tester.ensureVisible(find.text('Sleep'));
+    await tester.tap(find.text('Sleep'));
+    await tester.pumpAndSettle();
+    expect(slept, 1);
+    expect(find.textContaining('did not respond'), findsOneWidget);
+
     await tester.pumpWidget(sheet(connected: false));
     expect(find.text('Connect the unit to change this.'), findsOneWidget);
     await tester.pumpWidget(sheet(supported: false));
-    expect(find.textContaining('firmware'), findsOneWidget);
+    expect(find.textContaining('firmware'), findsNWidgets(2));
   });
 
   for (final (size, scale) in [
@@ -251,4 +264,31 @@ void main() {
       }
     });
   }
+
+  testWidgets('a sleeping unit offers Wake', (tester) async {
+    var woken = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 130,
+          child: UnitCard(
+            unitId: '1001',
+            color: Colors.teal,
+            state: BleConnectionState.disconnected,
+            asleep: true,
+            recording: false,
+            samples: 0,
+            onConnect: () => woken++,
+            onDisconnect: () {},
+            onRecord: () {},
+            onStop: () {},
+            onRemove: () {},
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('Asleep'), findsOneWidget);
+    await tester.tap(find.text('Wake'));
+    expect(woken, 1);
+  });
 }

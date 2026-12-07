@@ -58,6 +58,9 @@ class UnitCard extends StatelessWidget {
   final bool recording;
   final int samples;
 
+  /// Put to sleep from this app and not yet woken.
+  final bool asleep;
+
   /// A short warning shown in red, or null.
   final String? problem;
   final bool saved;
@@ -85,12 +88,14 @@ class UnitCard extends StatelessWidget {
     required this.onRemove,
     this.onSettings,
     this.location,
+    this.asleep = false,
     this.problem,
     this.saved = false,
   });
 
   String get _status => switch (state) {
-        BleConnectionState.disconnected => 'Ready to connect',
+        BleConnectionState.disconnected =>
+          asleep ? 'Asleep' : 'Ready to connect',
         BleConnectionState.scanning => 'Searching...',
         BleConnectionState.connecting => 'Connecting...',
         BleConnectionState.connected => 'Connected',
@@ -121,7 +126,7 @@ class UnitCard extends StatelessWidget {
       label = 'Record';
       action = connected ? onRecord : null;
     } else {
-      label = 'Connect';
+      label = asleep ? 'Wake' : 'Connect';
       action = busy ? null : onConnect;
     }
 

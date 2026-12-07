@@ -16,6 +16,12 @@ class UnitSettingsSheet extends StatefulWidget {
   final Future<bool> Function(bool on) onScreenChanged;
   final void Function(BodySpot? spot) onSpotChanged;
 
+  /// False when the unit's firmware has no sleep mode.
+  final bool canSleep;
+
+  /// Returns false if the unit did not go to sleep.
+  final Future<bool> Function() onSleep;
+
   const UnitSettingsSheet({
     super.key,
     required this.unitId,
@@ -25,6 +31,8 @@ class UnitSettingsSheet extends StatefulWidget {
     required this.spot,
     required this.onScreenChanged,
     required this.onSpotChanged,
+    required this.canSleep,
+    required this.onSleep,
   });
 
   @override
@@ -49,6 +57,32 @@ class _UnitSettingsSheetState extends State<UnitSettingsSheet> {
       _failed = !ok;
       if (ok) _screenOn = on;
     });
+  }
+
+  bool _sleepFailed = false;
+
+  Future<void> _goToSleep() async {
+    setState(() {
+      _sending = true;
+      _sleepFailed = false;
+    });
+    final ok = await widget.onSleep();
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    setState(() {
+      _sending = false;
+      _sleepFailed = true;
+    });
+  }
+
+  String get _sleepHint {
+    if (!widget.connected) return 'Connect the unit to use this.';
+    if (!widget.canSleep) return "Update this unit's firmware to use this.";
+    if (_sleepFailed) return 'The unit did not respond. Try again.';
+    return 'Saves battery and ends its recording. Tap Wake to use it again.';
   }
 
   void _setSpot(BodySpot? spot) {
@@ -100,6 +134,18 @@ class _UnitSettingsSheetState extends State<UnitSettingsSheet> {
                   ),
               ],
             ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: widget.connected && widget.canSleep && !_sending
+                    ? _goToSleep
+                    : null,
+                icon: const Icon(Icons.bedtime_outlined),
+                label: const Text('Sleep'),
+              ),
+            ),
+            Text(_sleepHint, style: text.bodySmall),
           ],
         ),
       ),

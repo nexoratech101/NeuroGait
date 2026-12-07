@@ -15,6 +15,10 @@ class GaitBleUuids {
   /// Optional: write 0 to turn the unit's screen off, 1 to turn it on.
   static final Guid screenCharacteristic =
       Guid('19b10003-e8f2-537e-4f6c-d104768a1214');
+
+  /// Optional: write 1 to put the unit to sleep; connecting again wakes it.
+  static final Guid sleepCharacteristic =
+      Guid('19b10004-e8f2-537e-4f6c-d104768a1214');
 }
 
 enum BleConnectionState {
@@ -58,6 +62,19 @@ class BleManager {
   /// Whether the connected unit's firmware can switch its screen.
   bool get canControlScreen => _screen != null;
   bool get screenOn => _screenOn;
+
+  BluetoothCharacteristic? _sleep;
+
+  /// Whether the connected unit's firmware has a sleep mode.
+  bool get canSleep => _sleep != null;
+
+  /// Puts the unit to sleep and releases it. Connecting wakes it again.
+  Future<void> sleep() async {
+    final control = _sleep;
+    if (control == null) throw StateError('This unit has no sleep mode');
+    await control.write([1]);
+    await disconnect();
+  }
 
   /// Turns the unit's own screen on or off. Throws if that is not possible.
   Future<void> setScreen(bool on) async {
@@ -181,8 +198,10 @@ class BleManager {
     if (!_wantConnected) throw StateError('Connection cancelled');
 
     _screen = null;
+    _sleep = null;
     for (final c in service.characteristics) {
       if (c.uuid == GaitBleUuids.screenCharacteristic) _screen = c;
+      if (c.uuid == GaitBleUuids.sleepCharacteristic) _sleep = c;
     }
     // The unit switches its screen on when the link drops; put it back off.
     if (!_screenOn) {
@@ -235,6 +254,7 @@ class BleManager {
     final device = _device;
     _device = null;
     _screen = null;
+    _sleep = null;
     _screenOn = true;
     try {
       await device?.disconnect();

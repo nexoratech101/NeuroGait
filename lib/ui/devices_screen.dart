@@ -40,6 +40,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   final Map<String, String> _savedFiles = {};
   final Map<String, int> _lastCounts = {};
   final Set<String> _stalled = {};
+  final Set<String> _asleep = {};
   static const int _slots = 3;
 
   final AlertCenter _alerts = AlertCenter();
@@ -176,6 +177,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           _buzz();
         }
       case BleConnectionState.connected:
+        _asleep.remove(id);
         // Judge "no data" afresh, so a silent link is reported again.
         _stalled.remove(id);
         _lastCounts.remove(id);
@@ -262,6 +264,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     await _subs.remove(id)?.cancel();
     await _motionSubs.remove(id)?.cancel();
     _alerts.clearUnit(id);
+    _asleep.remove(id);
     _placement.removeUnit(id);
     await _placement.save();
     _states.remove(id);
@@ -413,6 +416,17 @@ class _DevicesScreenState extends State<DevicesScreen> {
             return false;
           }
         },
+        canSleep: unit.ble.canSleep,
+        onSleep: () async {
+          try {
+            await _stopRecording(id);
+            await unit.ble.sleep();
+            if (mounted) setState(() => _asleep.add(id));
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
         onSpotChanged: (spot) {
           if (spot == null) {
             _placement.removeUnit(id);
@@ -496,6 +510,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             key: ValueKey('card-$id'),
             unitId: id,
             location: _placement.spotOf(id)?.label,
+            asleep: _asleep.contains(id),
             color: colorOf(id),
             state: _states[id] ?? BleConnectionState.disconnected,
             recording: _units[id]!.session.isRecording,
