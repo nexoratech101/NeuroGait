@@ -223,4 +223,32 @@ void main() {
     await tester.pumpWidget(sheet(supported: false));
     expect(find.textContaining('firmware'), findsOneWidget);
   });
+
+  for (final (size, scale) in [
+    (const Size(832, 384), 1.3), // phone sideways
+    (const Size(384, 420), 1.0), // split screen
+  ]) {
+    testWidgets('short screen scrolls instead of overflowing at $size',
+        (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final streams =
+          List.generate(3, (_) => StreamController<ImuSample>.broadcast());
+      await tester.pumpWidget(_app(streams, textScale: scale));
+      // Overflow errors fail the test on their own.
+
+      // The unit tiles are reached by scrolling.
+      final tile = find.byKey(const ValueKey('card-1001')).first;
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      expect(tester.getRect(tile).top, lessThan(size.height));
+
+      await tester.pumpWidget(const SizedBox());
+      for (final stream in streams) {
+        await stream.close();
+      }
+    });
+  }
 }

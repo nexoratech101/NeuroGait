@@ -8,6 +8,11 @@ class UnitDashboard extends StatelessWidget {
   static const double _minPlotHeight = 110;
   static const int _cardsPerRow = 3;
 
+  /// Below this height (phone sideways, split screen) the fixed parts do not
+  /// fit, so the whole screen scrolls instead.
+  static const double _scrollBelow = 480;
+  static const double _scrollingPlotHeight = 140;
+
   final Widget toolbar;
   final Widget? alerts;
   final List<Widget> plots;
@@ -26,21 +31,33 @@ class UnitDashboard extends StatelessWidget {
     // SafeArea keeps the cards clear of the phone's navigation bar.
     return SafeArea(
       top: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: toolbar,
-          ),
-          if (alerts != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: alerts,
-            ),
-          Expanded(child: _plotArea()),
-          _cardRow(),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final scrolls = box.maxHeight < _scrollBelow;
+          final column = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: toolbar,
+              ),
+              if (alerts != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: alerts,
+                ),
+              if (!scrolls)
+                Expanded(child: _plotArea())
+              else
+                SizedBox(
+                  height: max(plots.length, 1) * _scrollingPlotHeight,
+                  child: _plotArea(),
+                ),
+              _cardRow(),
+            ],
+          );
+          return scrolls ? SingleChildScrollView(child: column) : column;
+        },
       ),
     );
   }
