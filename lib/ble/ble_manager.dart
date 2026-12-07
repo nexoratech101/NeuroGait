@@ -11,6 +11,10 @@ class GaitBleUuids {
       Guid('19b10000-e8f2-537e-4f6c-d104768a1214');
   static final Guid imuCharacteristic =
       Guid('19b10001-e8f2-537e-4f6c-d104768a1214');
+
+  /// Optional: write 0 to turn the unit's screen off, 1 to turn it on.
+  static final Guid screenCharacteristic =
+      Guid('19b10003-e8f2-537e-4f6c-d104768a1214');
 }
 
 enum BleConnectionState {
@@ -47,6 +51,21 @@ class BleManager {
   Stream<List<ScanResult>> get scanResults => FlutterBluePlus.scanResults;
 
   bool get isConnected => _device != null;
+
+  BluetoothCharacteristic? _screen;
+  bool _screenOn = true;
+
+  /// Whether the connected unit's firmware can switch its screen.
+  bool get canControlScreen => _screen != null;
+  bool get screenOn => _screenOn;
+
+  /// Turns the unit's own screen on or off. Throws if that is not possible.
+  Future<void> setScreen(bool on) async {
+    final screen = _screen;
+    if (screen == null) throw StateError('This unit has no screen control');
+    await screen.write([on ? 1 : 0]);
+    _screenOn = on;
+  }
 
   Future<void> startScan({Duration timeout = const Duration(seconds: 10)}) async {
     _connectionStateController.add(BleConnectionState.scanning);
@@ -161,6 +180,19 @@ class BleManager {
     await characteristic.setNotifyValue(true);
     if (!_wantConnected) throw StateError('Connection cancelled');
 
+    _screen = null;
+    for (final c in service.characteristics) {
+      if (c.uuid == GaitBleUuids.screenCharacteristic) _screen = c;
+    }
+    // The unit switches its screen on when the link drops; put it back off.
+    if (!_screenOn) {
+      try {
+        await setScreen(false);
+      } catch (_) {
+        _screenOn = true;
+      }
+    }
+
     _reconnecting = false;
     await _deviceStateSubscription?.cancel();
     _deviceStateSubscription = device.connectionState.listen((state) {
@@ -202,6 +234,8 @@ class BleManager {
     _deviceStateSubscription = null;
     final device = _device;
     _device = null;
+    _screen = null;
+    _screenOn = true;
     try {
       await device?.disconnect();
     } catch (_) {

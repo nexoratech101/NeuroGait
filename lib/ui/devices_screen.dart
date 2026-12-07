@@ -7,8 +7,10 @@ import 'package:share_plus/share_plus.dart';
 import 'package:vibration/vibration.dart';
 
 import '../ble/ble_manager.dart';
+import '../devices/body_placement.dart';
 import '../devices/device_store.dart';
 import '../devices/unit_controller.dart';
+import 'body_setup_screen.dart';
 import 'brand.dart';
 import 'scan_screen.dart';
 import 'session_screen.dart';
@@ -16,6 +18,7 @@ import 'unit_alerts.dart';
 import 'unit_card.dart';
 import 'unit_dashboard.dart';
 import 'unit_plot.dart';
+import 'unit_settings_sheet.dart';
 
 /// Dashboard for the IMU units assigned to this phone: a live plot for every
 /// connected unit, with the unit cards along the bottom. Units are added by
@@ -40,6 +43,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   static const int _slots = 3;
 
   final AlertCenter _alerts = AlertCenter();
+  final BodyPlacement _placement = BodyPlacement();
   final Map<String, StreamSubscription<Object>> _motionSubs = {};
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
   bool _canVibrate = false;
@@ -60,12 +64,71 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _alerts.clear(null, AlertKind.bluetooth);
       }
     });
-    _store.load().then((ids) {
-      for (final id in ids) {
-        _register(id);
-      }
-      if (mounted) setState(() => _loaded = true);
+    _placement.addListener(_onPlacementChanged);
+    _load();
+  }
+
+  Future<void> _load() async {
+    final ids = await _store.load();
+    await _placement.load();
+    if (!mounted) return;
+    for (final id in ids) {
+      _register(id);
+    }
+    _onPlacementChanged();
+    setState(() => _loaded = true);
+    // Start on the body map; Skip or Continue leads back here.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openBodyMap();
     });
+  }
+
+  /// Keeps each recording's file name in step with where the unit is worn.
+  void _onPlacementChanged() {
+    for (final entry in _units.entries) {
+      entry.value.session.location = _placement.spotOf(entry.key)?.name;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openBodyMap() {
+    return Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) =>
+          BodySetupScreen(placement: _placement, onSpotTap: _tapSpot),
+    ));
+  }
+
+  Future<void> _tapSpot(BodySpot spot) async {
+    final current = _placement.unitAt(spot);
+    final free = [
+      for (final id in _units.keys)
+        if (_placement.spotOf(id) == null) id,
+    ];
+    // With nothing to choose between, go straight to the camera.
+    var choice = const SpotChoice.scan();
+    if (current != null || free.isNotEmpty) {
+      final picked = await showSpotChoices(context,
+          spot: spot, current: current, freeUnits: free);
+      if (picked == null) return;
+      choice = picked;
+    }
+    if (!mounted) return;
+
+    var id = choice.unitId;
+    if (choice.scan) {
+      id = await _scanUnit();
+      if (id == null || !mounted) return;
+      if (!_units.containsKey(id)) {
+        _register(id);
+        await _persist();
+      }
+    }
+    if (id == null) {
+      _placement.clear(spot);
+    } else {
+      _placement.assign(spot, id);
+    }
+    await _placement.save();
   }
 
   void _register(String id) {
@@ -171,15 +234,20 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   Future<void> _persist() => _store.save(_units.keys.toList());
 
-  Future<void> _addUnit() async {
+  /// Reads a unit ID from its QR code, or returns null.
+  Future<String?> _scanUnit() async {
     final cameraStatus = await Permission.camera.request();
     if (!cameraStatus.isGranted) {
       _snack('Camera permission is required to scan the QR code.');
-      return;
+      return null;
     }
-    if (!mounted) return;
-    final id = await Navigator.of(context)
+    if (!mounted) return null;
+    return Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => const ScanScreen()));
+  }
+
+  Future<void> _addUnit() async {
+    final id = await _scanUnit();
     if (id == null) return;
     if (_units.containsKey(id)) {
       _snack('$id is already added.');
@@ -194,6 +262,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     await _subs.remove(id)?.cancel();
     await _motionSubs.remove(id)?.cancel();
     _alerts.clearUnit(id);
+    _placement.removeUnit(id);
+    await _placement.save();
     _states.remove(id);
     _errors.remove(id);
     _savedFiles.remove(id);
@@ -298,6 +368,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
     _alerts.removeListener(_onAlertsChanged);
     _alerts.dispose();
+    _placement.removeListener(_onPlacementChanged);
+    _placement.dispose();
     for (final s in _subs.values) {
       s.cancel();
     }
@@ -318,6 +390,39 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
     // Recording may have been started or stopped on that screen.
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openSettings(String id) async {
+    final unit = _units[id];
+    if (unit == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => UnitSettingsSheet(
+        unitId: id,
+        connected: _states[id] == BleConnectionState.connected,
+        canControlScreen: unit.ble.canControlScreen,
+        screenOn: unit.ble.screenOn,
+        spot: _placement.spotOf(id),
+        onScreenChanged: (on) async {
+          try {
+            await unit.ble.setScreen(on);
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
+        onSpotChanged: (spot) {
+          if (spot == null) {
+            _placement.removeUnit(id);
+          } else {
+            _placement.assign(spot, id);
+          }
+          _placement.save();
+        },
+      ),
+    );
   }
 
   bool _showsPlot(String id) {
@@ -379,6 +484,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           UnitPlot(
             key: ValueKey('plot-$id'),
             unitId: id,
+            location: _placement.spotOf(id)?.label,
             color: colorOf(id),
             samples: _units[id]!.session.latestSample,
             onTap: () => _openDetail(id),
@@ -389,6 +495,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           UnitCard(
             key: ValueKey('card-$id'),
             unitId: id,
+            location: _placement.spotOf(id)?.label,
             color: colorOf(id),
             state: _states[id] ?? BleConnectionState.disconnected,
             recording: _units[id]!.session.isRecording,
@@ -400,6 +507,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             onRecord: () => _startRecording(id),
             onStop: () => _stopRecording(id),
             onRemove: () => _removeUnit(id),
+            onSettings: () => _openSettings(id),
           ),
         // Always three tiles: empty ones offer to add a unit.
         for (var slot = ids.length; slot < _slots; slot++)
@@ -415,9 +523,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
         title: const BrandTitle(),
         actions: [
           TextButton.icon(
-            onPressed: _addUnit,
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Add unit'),
+            onPressed: _loaded ? _openBodyMap : null,
+            icon: const Icon(Icons.accessibility_new),
+            label: const Text('Body map'),
           ),
         ],
       ),

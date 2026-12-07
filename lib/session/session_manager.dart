@@ -17,6 +17,9 @@ class SessionManager {
 
   SessionManager(this.bleManager, {this.unitId = 'unit'});
 
+  /// Where the unit is worn (e.g. "wrist"), added to the CSV file name.
+  String? location;
+
   /// Accel magnitude (g) above or below 1g (resting) by this much counts
   /// as unusual motion — e.g. a stumble, fall, or sudden impact.
   static const double motionDeltaThresholdG = 1.5;
@@ -99,7 +102,9 @@ class SessionManager {
 
   String _defaultSessionName(DateTime start) {
     String pad(int n, [int width = 2]) => n.toString().padLeft(width, '0');
-    return '${unitId}_session_${start.year}${pad(start.month)}${pad(start.day)}_'
+    final place = location == null ? '' : '${location}_';
+    return '${unitId}_${place}session_'
+        '${start.year}${pad(start.month)}${pad(start.day)}_'
         '${pad(start.hour)}${pad(start.minute)}${pad(start.second)}';
   }
 

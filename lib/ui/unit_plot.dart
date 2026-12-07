@@ -11,6 +11,9 @@ import '../ble/packet_parser.dart';
 /// is repainted at 10 Hz rather than once per sample.
 class UnitPlot extends StatefulWidget {
   final String unitId;
+
+  /// Where the unit is worn, or null.
+  final String? location;
   final Color color;
   final Stream<ImuSample> samples;
   final VoidCallback? onTap;
@@ -21,6 +24,7 @@ class UnitPlot extends StatefulWidget {
     required this.color,
     required this.samples,
     this.onTap,
+    this.location,
   });
 
   @override
@@ -100,7 +104,11 @@ class _UnitPlotState extends State<UnitPlot> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '${widget.unitId}  accel (g)',
+                      [
+                        widget.unitId,
+                        if (widget.location != null) widget.location!,
+                        'accel (g)',
+                      ].join('  '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.labelLarge,

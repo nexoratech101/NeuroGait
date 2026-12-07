@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:gait_app/ble/ble_manager.dart';
+import 'package:gait_app/devices/body_placement.dart';
 import 'package:gait_app/ble/packet_parser.dart';
 import 'package:gait_app/ui/unit_alerts.dart';
 import 'package:gait_app/ui/unit_card.dart';
 import 'package:gait_app/ui/unit_dashboard.dart';
 import 'package:gait_app/ui/unit_plot.dart';
+import 'package:gait_app/ui/unit_settings_sheet.dart';
 
 const _ids = ['1001', '1002', '1003'];
 
@@ -49,6 +51,8 @@ Widget _app(
               onRecord: () {},
               onStop: () {},
               onRemove: () {},
+              onSettings: () {},
+              location: 'Ankle',
             ),
         ],
       ),
@@ -170,4 +174,53 @@ void main() {
       expect(find.byTooltip('Dismiss'), findsOneWidget);
     });
   }
+
+  testWidgets('settings switch the screen and move the unit', (tester) async {
+    final screen = <bool>[];
+    final spots = <BodySpot?>[];
+    var accept = true;
+    Widget sheet({bool connected = true, bool supported = true}) => MaterialApp(
+          home: Scaffold(
+            body: UnitSettingsSheet(
+              key: ValueKey('$connected$supported'),
+              unitId: '1001',
+              connected: connected,
+              canControlScreen: supported,
+              screenOn: true,
+              spot: BodySpot.wrist,
+              onScreenChanged: (on) async {
+                screen.add(on);
+                return accept;
+              },
+              onSpotChanged: spots.add,
+            ),
+          ),
+        );
+    bool switchOn() =>
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value;
+
+    await tester.pumpWidget(sheet());
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(screen, [false]);
+    expect(switchOn(), isFalse);
+
+    // A rejected change leaves the switch where it was.
+    accept = false;
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(switchOn(), isFalse);
+    expect(find.textContaining('Could not change'), findsOneWidget);
+
+    await tester.tap(find.text('Hip'));
+    await tester.pump();
+    await tester.tap(find.text('Hip'));
+    await tester.pump();
+    expect(spots, [BodySpot.hip, null]);
+
+    await tester.pumpWidget(sheet(connected: false));
+    expect(find.text('Connect the unit to change this.'), findsOneWidget);
+    await tester.pumpWidget(sheet(supported: false));
+    expect(find.textContaining('firmware'), findsOneWidget);
+  });
 }

@@ -50,6 +50,9 @@ class AddUnitCard extends StatelessWidget {
 /// Compact card for one unit, narrow enough for three side by side.
 class UnitCard extends StatelessWidget {
   final String unitId;
+
+  /// Where the unit is worn, or null.
+  final String? location;
   final Color color;
   final BleConnectionState state;
   final bool recording;
@@ -65,6 +68,9 @@ class UnitCard extends StatelessWidget {
   final VoidCallback onStop;
   final VoidCallback onRemove;
 
+  /// Opens this unit's settings, from the gear or by tapping the tile.
+  final VoidCallback? onSettings;
+
   const UnitCard({
     super.key,
     required this.unitId,
@@ -77,6 +83,8 @@ class UnitCard extends StatelessWidget {
     required this.onRecord,
     required this.onStop,
     required this.onRemove,
+    this.onSettings,
+    this.location,
     this.problem,
     this.saved = false,
   });
@@ -119,6 +127,7 @@ class UnitCard extends StatelessWidget {
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 3),
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
@@ -126,9 +135,11 @@ class UnitCard extends StatelessWidget {
           width: linked ? 2 : 1,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
-        child: Column(
+      child: InkWell(
+        onTap: onSettings,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
@@ -144,6 +155,11 @@ class UnitCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (location != null)
+              Text(location!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.labelLarge?.copyWith(color: Brand.tealInk)),
             Text(_status,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -170,19 +186,34 @@ class UnitCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (linked)
-              IconButton(
-                tooltip: 'Disconnect $unitId',
-                icon: const Icon(Icons.link_off),
-                onPressed: onDisconnect,
-              )
-            else
-              IconButton(
-                tooltip: 'Remove $unitId',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: busy || recording ? null : onRemove,
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                if (onSettings != null)
+                  IconButton(
+                    tooltip: 'Settings for $unitId',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: onSettings,
+                  ),
+                if (linked)
+                  IconButton(
+                    tooltip: 'Disconnect $unitId',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.link_off),
+                    onPressed: onDisconnect,
+                  )
+                else
+                  IconButton(
+                    tooltip: 'Remove $unitId',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: busy || recording ? null : onRemove,
+                  ),
+              ],
+            ),
           ],
+          ),
         ),
       ),
     );
