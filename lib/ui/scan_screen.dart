@@ -62,7 +62,7 @@ class _ScanScreenState extends State<ScanScreen> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: 32,
+            bottom: 32 + MediaQuery.viewPaddingOf(context).bottom,
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(

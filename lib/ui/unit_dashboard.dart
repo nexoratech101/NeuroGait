@@ -9,6 +9,7 @@ class UnitDashboard extends StatelessWidget {
   static const int _cardsPerRow = 3;
 
   final Widget toolbar;
+  final Widget? alerts;
   final List<Widget> plots;
   final List<Widget> cards;
 
@@ -17,6 +18,7 @@ class UnitDashboard extends StatelessWidget {
     required this.toolbar,
     required this.plots,
     required this.cards,
+    this.alerts,
   });
 
   @override
@@ -31,6 +33,11 @@ class UnitDashboard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: toolbar,
           ),
+          if (alerts != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: alerts,
+            ),
           Expanded(child: _plotArea()),
           _cardRow(),
         ],
@@ -43,7 +50,8 @@ class UnitDashboard extends StatelessWidget {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Connect a unit to see its plot.',
+          child: Text(
+              'Add units with the tiles below, then connect to see live plots.',
               textAlign: TextAlign.center),
         ),
       );

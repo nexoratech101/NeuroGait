@@ -3,6 +3,50 @@ import 'package:flutter/material.dart';
 import '../ble/ble_manager.dart';
 import 'brand.dart';
 
+/// Empty bottom slot: tap to scan a new unit's QR code.
+class AddUnitCard extends StatelessWidget {
+  static const double _minHeight = 150;
+
+  final VoidCallback onTap;
+
+  const AddUnitCard({super.key, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 3),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Theme.of(context).dividerColor, width: 1.5),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _minHeight),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.add_circle_outline, size: 36, color: scheme.primary),
+                const SizedBox(height: 8),
+                Text('Add unit',
+                    textAlign: TextAlign.center, style: text.titleSmall),
+                Text('Scan QR',
+                    textAlign: TextAlign.center, style: text.bodySmall),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact card for one unit, narrow enough for three side by side.
 class UnitCard extends StatelessWidget {
   final String unitId;
@@ -38,7 +82,7 @@ class UnitCard extends StatelessWidget {
   });
 
   String get _status => switch (state) {
-        BleConnectionState.disconnected => 'Not connected',
+        BleConnectionState.disconnected => 'Ready to connect',
         BleConnectionState.scanning => 'Searching...',
         BleConnectionState.connecting => 'Connecting...',
         BleConnectionState.connected => 'Connected',

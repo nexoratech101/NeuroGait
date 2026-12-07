@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:vibration/vibration.dart';
 
 import '../ble/ble_manager.dart';
 import '../devices/device_store.dart';
@@ -10,6 +12,7 @@ import '../devices/unit_controller.dart';
 import 'brand.dart';
 import 'scan_screen.dart';
 import 'session_screen.dart';
+import 'unit_alerts.dart';
 import 'unit_card.dart';
 import 'unit_dashboard.dart';
 import 'unit_plot.dart';
@@ -34,6 +37,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
   final Map<String, String> _savedFiles = {};
   final Map<String, int> _lastCounts = {};
   final Set<String> _stalled = {};
+  static const int _slots = 3;
+
+  final AlertCenter _alerts = AlertCenter();
+  final Map<String, StreamSubscription<Object>> _motionSubs = {};
+  StreamSubscription<BluetoothAdapterState>? _adapterSub;
+  bool _canVibrate = false;
   Timer? _ticker;
   bool _loaded = false;
 
@@ -41,6 +50,16 @@ class _DevicesScreenState extends State<DevicesScreen> {
   void initState() {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _alerts.addListener(_onAlertsChanged);
+    Vibration.hasVibrator().then((has) => _canVibrate = has == true);
+    _adapterSub = FlutterBluePlus.adapterState.listen((state) {
+      if (state == BluetoothAdapterState.off) {
+        _alerts.raise(const UnitAlert(
+            AlertKind.bluetooth, 'Bluetooth is off. Turn it on to connect.'));
+      } else if (state == BluetoothAdapterState.on) {
+        _alerts.clear(null, AlertKind.bluetooth);
+      }
+    });
     _store.load().then((ids) {
       for (final id in ids) {
         _register(id);
@@ -55,8 +74,69 @@ class _DevicesScreenState extends State<DevicesScreen> {
     _units[id] = unit;
     _states[id] = BleConnectionState.disconnected;
     _subs[id] = unit.ble.connectionState.listen((s) {
-      if (mounted) setState(() => _states[id] = s);
+      if (!mounted) return;
+      _alertOnStateChange(id, _states[id], s);
+      setState(() => _states[id] = s);
     });
+    _motionSubs[id] = unit.session.motionAlerts.listen((sample) {
+      _alerts.raise(
+        UnitAlert(
+          AlertKind.motion,
+          'Unusual motion detected '
+          '(${sample.accelMagnitude.toStringAsFixed(1)} g)',
+          unitId: id,
+        ),
+        expiresAfter: const Duration(seconds: 6),
+      );
+      // The detail screen vibrates itself when it is the one on top.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _buzz();
+    });
+  }
+
+  void _onAlertsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _buzz() {
+    if (_canVibrate) Vibration.vibrate(duration: 400);
+  }
+
+  void _alertOnStateChange(
+      String id, BleConnectionState? before, BleConnectionState now) {
+    switch (now) {
+      case BleConnectionState.reconnecting:
+        if (before != BleConnectionState.reconnecting) {
+          _alerts.clear(id, AlertKind.noData);
+          _alerts.raise(UnitAlert(
+              AlertKind.linkLost, 'Connection lost. Reconnecting...',
+              unitId: id));
+          _buzz();
+        }
+      case BleConnectionState.connected:
+        // Judge "no data" afresh, so a silent link is reported again.
+        _stalled.remove(id);
+        _lastCounts.remove(id);
+        _alerts.clear(id, AlertKind.linkLost);
+        _alerts.clear(id, AlertKind.connect);
+      case BleConnectionState.disconnected:
+        _alerts.clear(id, AlertKind.linkLost);
+        _alerts.clear(id, AlertKind.noData);
+      case BleConnectionState.scanning:
+        _alerts.clear(id, AlertKind.connect);
+      case BleConnectionState.connecting:
+        break;
+    }
+  }
+
+  String _describeError(Object error) {
+    if (error is TimeoutException) {
+      return 'Not found. Check it is powered on and nearby.';
+    }
+    final text = '$error';
+    if (text.toLowerCase().contains('adapter')) {
+      return 'Bluetooth is off. Turn it on and try again.';
+    }
+    return 'Connect failed: $text';
   }
 
   /// Refreshes sample counts and flags recordings that receive no data.
@@ -66,14 +146,22 @@ class _DevicesScreenState extends State<DevicesScreen> {
       final session = entry.value.session;
       if (!session.isRecording) {
         changed = _stalled.remove(entry.key) || changed;
+        _alerts.clear(entry.key, AlertKind.noData);
         _lastCounts.remove(entry.key);
         continue;
       }
       final count = session.recordedSamples;
       if (_lastCounts[entry.key] == count) {
-        _stalled.add(entry.key);
+        if (_stalled.add(entry.key) &&
+            _states[entry.key] == BleConnectionState.connected) {
+          _alerts.raise(UnitAlert(
+              AlertKind.noData, 'Recording, but no data is arriving.',
+              unitId: entry.key));
+          _buzz();
+        }
       } else {
         _stalled.remove(entry.key);
+        _alerts.clear(entry.key, AlertKind.noData);
       }
       _lastCounts[entry.key] = count;
       changed = true;
@@ -104,6 +192,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _removeUnit(String id) async {
     final unit = _units.remove(id);
     await _subs.remove(id)?.cancel();
+    await _motionSubs.remove(id)?.cancel();
+    _alerts.clearUnit(id);
     _states.remove(id);
     _errors.remove(id);
     _savedFiles.remove(id);
@@ -133,8 +223,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
       await unit.ble.connectToUnit();
       unit.session.listenForLiveData();
     } catch (e) {
-      if (mounted) setState(() => _errors[id] = 'Connect failed');
-      _snack('$id: connect failed: $e');
+      if (!mounted) return;
+      setState(() => _errors[id] = 'Connect failed');
+      _alerts.raise(
+          UnitAlert(AlertKind.connect, _describeError(e), unitId: id));
     }
   }
 
@@ -200,6 +292,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _adapterSub?.cancel();
+    for (final s in _motionSubs.values) {
+      s.cancel();
+    }
+    _alerts.removeListener(_onAlertsChanged);
+    _alerts.dispose();
     for (final s in _subs.values) {
       s.cancel();
     }
@@ -238,7 +336,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       spacing: 8,
       children: [
         OutlinedButton.icon(
-          onPressed: _connectAll,
+          onPressed: _units.isEmpty ? null : _connectAll,
           icon: const Icon(Icons.bluetooth),
           label: const Text('Connect all'),
         ),
@@ -272,6 +370,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
     return UnitDashboard(
       toolbar: _toolbar(),
+      alerts: AlertList(
+        alerts: _alerts.alerts,
+        onDismiss: (alert) => _alerts.clear(alert.unitId, alert.kind),
+      ),
       plots: [
         for (final id in ids.where(_showsPlot))
           UnitPlot(
@@ -299,6 +401,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
             onStop: () => _stopRecording(id),
             onRemove: () => _removeUnit(id),
           ),
+        // Always three tiles: empty ones offer to add a unit.
+        for (var slot = ids.length; slot < _slots; slot++)
+          AddUnitCard(key: ValueKey('add-$slot'), onTap: _addUnit),
       ],
     );
   }
@@ -318,17 +423,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       ),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
-          : _units.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'No units yet. Tap "Add unit" and scan the QR code on an IMU device.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                )
-              : _dashboard(),
+          : _dashboard(),
     );
   }
 }

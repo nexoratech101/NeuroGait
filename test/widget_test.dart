@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:gait_app/ble/ble_manager.dart';
 import 'package:gait_app/ble/packet_parser.dart';
+import 'package:gait_app/ui/unit_alerts.dart';
 import 'package:gait_app/ui/unit_card.dart';
 import 'package:gait_app/ui/unit_dashboard.dart';
 import 'package:gait_app/ui/unit_plot.dart';
@@ -94,6 +95,79 @@ void main() {
       for (final stream in streams) {
         await stream.close();
       }
+    });
+  }
+
+  for (final (size, scale) in [
+    (const Size(384, 832), 1.0),
+    (const Size(360, 640), 1.3),
+  ]) {
+    testWidgets('alerts and empty tiles fit at $size, text x$scale',
+        (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var added = 0;
+      final alerts = AlertCenter();
+      addTearDown(alerts.dispose);
+      alerts.raise(const UnitAlert(
+          AlertKind.connect, 'Not found. Check it is powered on and nearby.',
+          unitId: '1001'));
+      alerts.raise(const UnitAlert(
+          AlertKind.linkLost, 'Connection lost. Reconnecting...',
+          unitId: '1002'));
+      alerts.raise(
+          const UnitAlert(AlertKind.motion, 'Unusual motion detected (3.1 g)',
+              unitId: '1003'),
+          expiresAfter: const Duration(seconds: 6));
+
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: Scaffold(
+          appBar: AppBar(title: const Text('Trillium Bionics')),
+          body: ListenableBuilder(
+            listenable: alerts,
+            builder: (context, _) => UnitDashboard(
+              toolbar: const SizedBox(height: 48),
+              alerts: AlertList(
+                alerts: alerts.alerts,
+                onDismiss: (a) => alerts.clear(a.unitId, a.kind),
+              ),
+              plots: const [],
+              cards: [
+                for (var i = 0; i < 3; i++)
+                  AddUnitCard(key: ValueKey('add-$i'), onTap: () => added++),
+              ],
+            ),
+          ),
+        ),
+      ));
+
+      // Newest two are listed, the rest are counted.
+      expect(find.text('1003: Unusual motion detected (3.1 g)'), findsOneWidget);
+      expect(find.text('+ 1 more'), findsOneWidget);
+      expect(find.text('Add unit'), findsNWidgets(3));
+      for (var i = 0; i < 3; i++) {
+        final tile = tester.getRect(find.byKey(ValueKey('add-$i')).first);
+        expect(tile.right, lessThanOrEqualTo(size.width));
+        expect(tile.bottom, lessThanOrEqualTo(size.height));
+      }
+
+      await tester.tap(find.text('Add unit').first);
+      expect(added, 1);
+
+      // The motion alert removes itself; the others can be dismissed.
+      await tester.pump(const Duration(seconds: 7));
+      expect(find.textContaining('Unusual motion'), findsNothing);
+      expect(find.textContaining('1001: Not found'), findsOneWidget);
+      await tester.tap(find.byTooltip('Dismiss').first);
+      await tester.pump();
+      expect(find.byTooltip('Dismiss'), findsOneWidget);
     });
   }
 }
