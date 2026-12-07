@@ -10,6 +10,7 @@ import '../ble/ble_manager.dart';
 import '../devices/body_placement.dart';
 import '../devices/device_store.dart';
 import '../devices/unit_controller.dart';
+import '../platform/phone.dart';
 import 'body_setup_screen.dart';
 import 'brand.dart';
 import 'scan_screen.dart';
@@ -46,6 +47,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   final AlertCenter _alerts = AlertCenter();
   final BodyPlacement _placement = BodyPlacement();
   final Map<String, StreamSubscription<Object>> _motionSubs = {};
+  final Map<String, StreamSubscription<Object>> _recordingSubs = {};
+  bool _keptRunning = false;
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
   bool _canVibrate = false;
   Timer? _ticker;
@@ -155,6 +158,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
       // The detail screen vibrates itself when it is the one on top.
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _buzz();
     });
+    // Recording can be started here or on the detail screen.
+    _recordingSubs[id] = unit.session.state.listen((_) => _syncKeepRunning());
+  }
+
+  void _syncKeepRunning() {
+    final recording = _units.values.any((u) => u.session.isRecording);
+    if (recording == _keptRunning) return;
+    _keptRunning = recording;
+    Phone.keepRunning(recording);
   }
 
   void _onAlertsChanged() {
@@ -263,6 +275,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final unit = _units.remove(id);
     await _subs.remove(id)?.cancel();
     await _motionSubs.remove(id)?.cancel();
+    await _recordingSubs.remove(id)?.cancel();
     _alerts.clearUnit(id);
     _asleep.remove(id);
     _placement.removeUnit(id);
@@ -272,14 +285,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
     _savedFiles.remove(id);
     if (mounted) setState(() {});
     await unit?.dispose();
+    _syncKeepRunning();
     await _persist();
   }
 
   Future<bool> _requestPermissions() async {
+    final sdk = await Phone.sdkInt();
     final statuses = await [
       Permission.bluetoothScan,
       Permission.bluetoothConnect,
-      Permission.locationWhenInUse,
+      // Only Android 11 and older need location to scan. Asking newer phones
+      // risks "Only this time", and Android closes the app when that ends.
+      if (sdk != null && sdk < 31) Permission.locationWhenInUse,
     ].request();
     return statuses.values.every((s) => s.isGranted || s.isLimited);
   }
@@ -288,7 +305,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final unit = _units[id];
     if (unit == null) return;
     if (!await _requestPermissions()) {
-      _snack('Bluetooth/location permissions are required.');
+      _snack('Allow Nearby devices (Bluetooth) to connect.');
       return;
     }
     if (mounted) setState(() => _errors.remove(id));
@@ -369,6 +386,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
     for (final s in _motionSubs.values) {
       s.cancel();
     }
+    for (final s in _recordingSubs.values) {
+      s.cancel();
+    }
+    if (_keptRunning) Phone.keepRunning(false);
     _alerts.removeListener(_onAlertsChanged);
     _alerts.dispose();
     _placement.removeListener(_onPlacementChanged);

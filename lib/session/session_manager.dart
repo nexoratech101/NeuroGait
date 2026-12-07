@@ -20,9 +20,13 @@ class SessionManager {
   /// Where the unit is worn (e.g. "wrist"), added to the CSV file name.
   String? location;
 
-  /// Accel magnitude (g) above or below 1g (resting) by this much counts
-  /// as unusual motion — e.g. a stumble, fall, or sudden impact.
-  static const double motionDeltaThresholdG = 1.5;
+  /// Acceleration magnitude (g) from which a sample counts as unusual
+  /// motion, e.g. a fall or hard impact. Ordinary walking at the hip reached
+  /// 2.5 to 2.8 g, with single steps up to 3.9 g, so this sits above that.
+  static const double motionThresholdG = 4.0;
+
+  static bool isUnusualMotion(double accelMagnitude) =>
+      accelMagnitude >= motionThresholdG;
 
   /// Minimum gap between motion alerts, so a sustained shake doesn't fire
   /// continuously.
@@ -43,8 +47,7 @@ class SessionManager {
   Stream<int> get sampleCount => _sampleCountController.stream;
   Stream<ImuSample> get latestSample => _latestSampleController.stream;
 
-  /// Fires whenever a sample's accel magnitude deviates from resting (1g)
-  /// by more than [motionDeltaThresholdG], rate-limited by
+  /// Fires whenever a sample reaches [motionThresholdG], rate-limited by
   /// [motionAlertCooldown].
   Stream<ImuSample> get motionAlerts => _motionAlertController.stream;
 
@@ -68,8 +71,7 @@ class SessionManager {
   }
 
   void _checkForUnusualMotion(ImuSample sample) {
-    final delta = (sample.accelMagnitude - 1.0).abs();
-    if (delta < motionDeltaThresholdG) return;
+    if (!isUnusualMotion(sample.accelMagnitude)) return;
 
     final now = DateTime.now();
     if (_lastMotionAlert != null &&
